@@ -172,7 +172,9 @@ export function GameUI() {
     const engine = new GameEngine(mountRef.current, {
       onPointerLockChange: (isLocked) => {
         setLocked(isLocked);
-        if (!isLocked) setPaused(true);
+        // if (!isLocked) setPaused(true);
+        const h = getHud();
+        if (!isLocked && h.alive && h.matchState === "playing") setPaused(true);
       },
       onScoreboard: setScoreboard,
     });
@@ -616,12 +618,14 @@ export function GameUI() {
         </div>
       )}
 
-      {screen === "match" && !locked && !paused && hud.matchState === "playing" && (
+      {/* {screen === "match" && !locked && !paused && hud.matchState === "playing" && ( */}
+      {screen === "match" && hud.alive && !locked && !paused && hud.matchState === "playing" && (
         <button
           className="absolute inset-0 z-30 flex items-center justify-center bg-background/40 font-display text-xl tracking-widest text-foreground"
           onClick={() => engineRef.current?.requestPointerLock()}
         >
-          CLICK TO PLAY
+          LEFT CLICK TO RESPAWN AGAIN !!! 
+        
         </button>
       )}
     </div>
