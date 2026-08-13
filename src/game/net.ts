@@ -12,8 +12,9 @@ import type { RealtimeChannel } from "@supabase/supabase-js";
 
 import { supabase } from "@/integrations/supabase/client";
 import { MAX_PLAYERS, TICK_RATE } from "@/shared/constants";
-import type { ClientMessage, GameMode, ServerMessage } from "@/shared/types";
+import type { BotDifficulty, ClientMessage, GameMode, ServerMessage } from "@/shared/types";
 
+import { LocalAiSession } from "./host/local-session";
 import { HostSession } from "./host/session";
 
 export type ConnStatus = "idle" | "connecting" | "open" | "reconnecting" | "lost";
@@ -65,6 +66,7 @@ export class NetClient {
   private statusHandlers = new Set<(s: ConnStatus, detail?: string) => void>();
   private channel: RealtimeChannel | null = null;
   private host: HostSession | null = null;
+  private local: LocalAiSession | null = null;
   private outQueue: ClientMessage[] = [];
   private flushTimer: number | null = null;
   private pingTimer: number | null = null;
@@ -78,7 +80,7 @@ export class NetClient {
   ping = 0;
   roomCode: string | null = null;
   get isHost() {
-    return this.host !== null;
+    return this.host !== null || this.local !== null;
   }
 
   onMessage(h: Handler) {
@@ -173,6 +175,10 @@ export class NetClient {
       this.host.handleClientMessage(this.playerId, this.name, msg);
       return;
     }
+    if (this.local) {
+      this.local.handleClientMessage(msg);
+      return;
+    }
     if (!this.channel) return;
     this.outQueue.push(msg);
     if (this.outQueue.length > 64) this.outQueue.shift();
@@ -195,12 +201,37 @@ export class NetClient {
   private startPing() {
     if (this.pingTimer !== null) return;
     this.pingTimer = window.setInterval(() => {
-      if (!this.channel && !this.host) return;
+      if (!this.channel && !this.host && !this.local) return;
       this.send({ t: "ping", ts: Date.now() });
     }, 2000);
   }
 
   /* ---------------------------- room actions ---------------------------- */
+
+  async startAiMatch(name: string, mode: GameMode, difficulty: BotDifficulty) {
+    await this.teardown();
+    this.name = sanitizeName(name);
+    const identity = loadIdentity();
+    this.playerId = identity.id;
+    this.sessionToken = identity.token;
+    this.setStatus("open");
+    this.emit({
+      t: "welcome",
+      id: this.playerId,
+      sessionToken: this.sessionToken,
+      tickRate: TICK_RATE,
+    });
+
+    this.local = new LocalAiSession({
+      playerId: this.playerId,
+      playerName: this.name,
+      mode,
+      difficulty,
+      deliverLocal: (msg) => this.emit(msg),
+    });
+    this.roomCode = this.local.room.code;
+    this.startPing();
+  }
 
   private async createRoom(mode: GameMode, minPlayers: number) {
     if (this.status !== "open") await this.verifyBackend();
@@ -391,7 +422,10 @@ export class NetClient {
   }
 
   private async leaveRoom() {
-    if (this.host) {
+    if (this.local) {
+      this.local.stop();
+      this.local = null;
+    } else if (this.host) {
       await this.host.stop();
       this.host = null;
     } else if (this.channel) {
@@ -413,6 +447,10 @@ export class NetClient {
     if (this.host) {
       await this.host.stop();
       this.host = null;
+    }
+    if (this.local) {
+      this.local.stop();
+      this.local = null;
     }
     if (this.channel) {
       const ch = this.channel;

@@ -32,6 +32,7 @@ import {
   fireIntervalMs,
 } from "@/shared/weapons";
 import {
+  type BotDifficulty,
   FLAG_ADS,
   FLAG_AIR,
   FLAG_CROUCH,
@@ -54,6 +55,8 @@ import {
   type WeaponId,
 } from "@/shared/types";
 
+import { createBot, createBotState, stepBotAI, type BotState } from "./bots";
+
 export interface Transport {
   send(msg: ServerMessage): void;
   close(): void;
@@ -71,6 +74,8 @@ export class ServerPlayer {
   sessionToken: string;
   team: TeamId = null;
   isHost = false;
+  isBot = false;
+  botDifficulty: BotDifficulty | null = null;
   ready = false;
   kills = 0;
   deaths = 0;
@@ -130,6 +135,7 @@ export class ServerPlayer {
       score: this.score,
       ping: this.ping,
       connected: this.connected,
+      isBot: this.isBot,
     };
   }
 }
@@ -142,6 +148,9 @@ export class GameRoom {
   settings: RoomSettings;
   matchState: MatchState = "lobby";
   players = new Map<string, ServerPlayer>();
+  botIds = new Set<string>();
+  botStates = new Map<string, BotState>();
+  aiDifficulty: BotDifficulty | null = null;
   scoreA = 0;
   scoreB = 0;
   timeLeftMs = DEFAULT_MATCH_MS;
@@ -268,6 +277,55 @@ export class GameRoom {
     if (mode === "tdm") this.balanceTeams();
     else for (const p of this.players.values()) p.team = null;
     this.broadcastRoom();
+  }
+
+  /* ---------------- AI bots ---------------- */
+
+  populateBots(difficulty: BotDifficulty) {
+    this.clearBots();
+    this.aiDifficulty = difficulty;
+    this.settings.botDifficulty = difficulty;
+
+    if (this.settings.mode === "tdm") {
+      const counts = { A: 0, B: 0 };
+      for (const p of this.players.values()) {
+        if (p.team === "A") counts.A++;
+        else if (p.team === "B") counts.B++;
+      }
+
+      while (counts.A < MAX_TEAM_SIZE || counts.B < MAX_TEAM_SIZE) {
+        const team: TeamId =
+          counts.A < MAX_TEAM_SIZE && counts.A <= counts.B
+            ? "A"
+            : counts.B < MAX_TEAM_SIZE
+              ? "B"
+              : "A";
+        const bot = createBot(difficulty);
+        bot.team = team;
+        this.players.set(bot.id, bot);
+        this.botIds.add(bot.id);
+        this.botStates.set(bot.id, createBotState());
+        if (team === "A") counts.A++;
+        else if (team === "B") counts.B++;
+      }
+    } else {
+      const need = Math.max(0, this.settings.maxPlayers - this.players.size);
+      for (let i = 0; i < need; i++) {
+        const bot = createBot(difficulty);
+        bot.team = null;
+        this.players.set(bot.id, bot);
+        this.botIds.add(bot.id);
+        this.botStates.set(bot.id, createBotState());
+      }
+    }
+
+    this.broadcastRoom();
+  }
+
+  clearBots() {
+    for (const id of this.botIds) this.players.delete(id);
+    this.botIds.clear();
+    this.botStates.clear();
   }
 
   /* ---------------- match lifecycle ---------------- */
@@ -755,6 +813,14 @@ export class GameRoom {
 
     const active = this.matchState === "playing" || this.matchState === "countdown";
     if (!active) return;
+
+    if (this.matchState === "playing") {
+      for (const id of this.botIds) {
+        const bot = this.players.get(id);
+        const state = this.botStates.get(id);
+        if (bot && state) stepBotAI(this, bot, state, now);
+      }
+    }
 
     for (const p of this.players.values()) {
       // respawn

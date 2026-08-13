@@ -26,7 +26,9 @@ import {
   KEY_LEFT,
   KEY_RIGHT,
   KEY_SPRINT,
+  type GameMode,
   type InputCommand,
+  type PlayerMeta,
   type PlayerSnapshot,
   type ServerMessage,
   type TeamId,
@@ -41,7 +43,7 @@ import { net } from "./net";
 import { getSettings, subscribeSettings, type Quality } from "./settings";
 
 const TEAM_A_COLOR = 0x1f6fe0; // saturated blue
-const TEAM_B_COLOR = 0xf5871f; // saturated amber/orange
+const TEAM_B_COLOR = 0xd93b30; // saturated red
 const ENEMY_COLOR = 0xe0342a;
 
 interface RemotePlayer {
@@ -92,6 +94,7 @@ export class GameEngine {
   private alive = false;
   private health = MAX_HEALTH;
   team: TeamId = null;
+  private mode: GameMode = "tdm";
   private playing = false;
 
   /* weapons (client-predicted, server authoritative) */
@@ -123,6 +126,7 @@ export class GameEngine {
   private cmdQueue: InputCommand[] = [];
   private sendAccum = 0;
   private remotes = new Map<string, RemotePlayer>();
+  private remoteMetas: PlayerMeta[] = [];
   private serverTimeOffset = 0;
   private lastServerPos = new THREE.Vector3();
   private renderOffset = new THREE.Vector3();
@@ -760,6 +764,8 @@ export class GameEngine {
     this.mag = WEAPONS[DEFAULT_WEAPON].magSize;
     this.reserve = WEAPONS[DEFAULT_WEAPON].reserveAmmo;
     this.reloading = false;
+    this.mode = m.room.settings.mode;
+    this.remoteMetas = m.room.players;
     const me = m.room.players.find((p) => p.id === net.playerId);
     this.team = me?.team ?? null;
     this.recolorRemotes(m.room.players);
@@ -882,9 +888,11 @@ export class GameEngine {
         break;
       }
       case "room": {
-        this.recolorRemotes(m.room.players);
+        this.mode = m.room.settings.mode;
+        this.remoteMetas = m.room.players;
         const me = m.room.players.find((p) => p.id === net.playerId);
         if (me) this.team = me.team;
+        this.recolorRemotes(m.room.players);
         break;
       }
       default:
@@ -924,7 +932,10 @@ export class GameEngine {
       seen.add(p.i);
       if (p.i === net.playerId) continue;
       let rp = this.remotes.get(p.i);
-      if (!rp) rp = this.createRemote(p.i);
+      if (!rp) {
+        rp = this.createRemote(p.i);
+        if (this.remoteMetas.length) this.recolorRemotes(this.remoteMetas);
+      }
       const dead = (p.f & FLAG_DEAD) !== 0;
       rp.dead = dead;
       rp.group.visible = !dead;
@@ -980,14 +991,30 @@ export class GameEngine {
       const rp = this.remotes.get(meta.id);
       if (!rp) continue;
       rp.team = meta.team;
-      const isTeammate = this.team !== null && meta.team === this.team;
-      const color = meta.team === null ? ENEMY_COLOR : isTeammate ? (this.team === "A" ? TEAM_A_COLOR : TEAM_B_COLOR) : ENEMY_COLOR;
+      let color: number;
+      if (this.mode === "ffa") {
+        color = colorForId(meta.id);
+      } else {
+        const isTeammate = this.team !== null && meta.team === this.team;
+        color =
+          meta.team === null
+            ? ENEMY_COLOR
+            : isTeammate
+              ? this.team === "A"
+                ? TEAM_A_COLOR
+                : TEAM_B_COLOR
+              : ENEMY_COLOR;
+      }
       const mat = rp.parts.torso.material as THREE.MeshStandardMaterial;
       mat.color.setHex(color);
-      if (isTeammate && !rp.nameplate) {
+      const showNameplate = this.mode !== "ffa" && this.team !== null && meta.team === this.team;
+      if (showNameplate && !rp.nameplate) {
         rp.nameplate = makeNameplate(meta.name);
         rp.nameplate.position.y = 2.1;
         rp.group.add(rp.nameplate);
+      } else if (!showNameplate && rp.nameplate) {
+        rp.group.remove(rp.nameplate);
+        rp.nameplate = null;
       }
     }
   }
@@ -1321,6 +1348,14 @@ function shortestAngle(a: number, b: number) {
   if (d > Math.PI) d -= Math.PI * 2;
   if (d < -Math.PI) d += Math.PI * 2;
   return d;
+}
+
+function colorForId(id: string): number {
+  let h = 0;
+  for (let i = 0; i < id.length; i++) h = (h * 31 + id.charCodeAt(i)) >>> 0;
+  const c = new THREE.Color();
+  c.setHSL((h % 360) / 360, 0.62, 0.5);
+  return c.getHex();
 }
 
 function makeNameplate(name: string): THREE.Sprite {

@@ -4,6 +4,7 @@
  */
 
 export type GameMode = "tdm" | "ffa";
+export type BotDifficulty = "easy" | "medium" | "hard";
 export type TeamId = "A" | "B" | null;
 export type WeaponId = "rifle" | "smg" | "shotgun" | "sniper" | "pistol";
 
@@ -31,6 +32,7 @@ export interface PlayerMeta {
   score: number;
   ping: number;
   connected: boolean;
+  isBot: boolean;
 }
 
 /** Per-tick authoritative snapshot entry (high frequency, compact). */
@@ -59,6 +61,7 @@ export interface RoomSettings {
   friendlyFire: boolean;
   minPlayers: number;
   maxPlayers: number;
+  botDifficulty?: BotDifficulty;
 }
 
 export interface RoomState {

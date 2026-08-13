@@ -16,9 +16,9 @@ import { MAP_NAME } from "@/shared/map";
 import LoadoutPanel, { weaponIconSrc, getSpriteStyle } from "./loadout-panel";
 import { MAX_PLAYERS, MAX_TEAM_SIZE } from "@/shared/constants";
 import { WEAPONS, DEFAULT_WEAPON, WEAPON_ORDER } from "@/shared/weapons";
-import type { GameMode, PlayerMeta, RoomState, ServerMessage, WeaponId } from "@/shared/types";
+import type { BotDifficulty, GameMode, PlayerMeta, RoomState, ServerMessage, WeaponId } from "@/shared/types";
 
-type Screen = "menu" | "lobby" | "match" | "end";
+type Screen = "menu" | "aiSetup" | "lobby" | "match" | "end";
 
 function useHud(): HudSnapshot {
   return useSyncExternalStore(subscribeHud, getHud, () => getHud());
@@ -42,6 +42,8 @@ export function GameUI() {
   const [error, setError] = useState<string | null>(null);
   const [joinCode, setJoinCode] = useState("");
   const [name, setName] = useState("");
+  const [aiMode, setAiMode] = useState<GameMode>("tdm");
+  const [aiDifficulty, setAiDifficulty] = useState<BotDifficulty>("medium");
   const [settings, setLocalSettings] = useState<GameSettings>(() => getSettings());
   const [showSettings, setShowSettings] = useState(false);
   const [showHelp, setShowHelp] = useState(false);
@@ -263,11 +265,11 @@ export function GameUI() {
     window.setTimeout(() => net.send({ t: "join_room", code: joinCode.toUpperCase() }), net.status === "open" ? 0 : 350);
   };
 
-  const doQuickPlay = () => {
+  const doStartAiMatch = () => {
+    audio.resume();
     audio.play("ui");
     setSettings({ name });
-    ensureConnected();
-    window.setTimeout(() => net.send({ t: "quick_play", mode: "tdm" }), net.status === "open" ? 0 : 350);
+    void net.startAiMatch(name, aiMode, aiDifficulty);
   };
 
   const leaveToMenu = () => {
@@ -329,7 +331,13 @@ export function GameUI() {
 
       {/* ---------- menu ---------- */}
       {screen === "menu" && (
-        <div className="absolute inset-0 z-20 overflow-y-auto bg-[radial-gradient(circle_at_20%_10%,var(--menu-glow),transparent_60%)]">
+        <div
+          className="absolute inset-0 z-20 overflow-y-auto bg-background bg-cover bg-center bg-no-repeat"
+          style={{
+            backgroundImage:
+              "linear-gradient(90deg, rgba(8, 10, 14, 0.86) 0%, rgba(8, 10, 14, 0.58) 48%, rgba(8, 10, 14, 0.76) 100%), url('/assets/Background.png')",
+          }}
+        >
           <div className="mx-auto flex min-h-full w-full max-w-5xl flex-col justify-center gap-8 px-6 py-12">
             <header>
               <p className="font-display text-sm tracking-[0.5em] text-primary">ARENA FPS</p>
@@ -366,8 +374,8 @@ export function GameUI() {
                   <button className="btn-primary" onClick={() => doCreate("ffa")}>
                     CREATE ROOM · FFA
                   </button>
-                  <button className="btn-accent sm:col-span-2" onClick={doQuickPlay}>
-                    QUICK PLAY
+                  <button className="btn-accent sm:col-span-2" onClick={() => setScreen("aiSetup")}>
+                    AI MATCH
                   </button>
                 </div>
                 <div className="flex gap-2">
@@ -418,6 +426,71 @@ export function GameUI() {
                   )}
                 </div>
               </aside>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {screen === "aiSetup" && (
+        <div className="absolute inset-0 z-20 overflow-y-auto bg-[radial-gradient(circle_at_20%_10%,var(--menu-glow),transparent_60%)]">
+          <div className="mx-auto flex min-h-full w-full max-w-4xl flex-col justify-center gap-8 px-6 py-12">
+            <header>
+              <p className="font-display text-sm tracking-[0.5em] text-primary">SINGLE PLAYER</p>
+              <h1 className="font-display text-5xl font-bold tracking-tight text-foreground">AI MATCH</h1>
+              <p className="mt-2 text-muted-foreground">
+                Fight AI bots on {MAP_NAME}. Choose a mode and difficulty.
+              </p>
+            </header>
+
+            <section className="space-y-3">
+              <p className="text-xs font-semibold tracking-widest text-muted-foreground">GAME MODE</p>
+              <div className="grid gap-4 sm:grid-cols-2">
+                <SelectCard
+                  title="TEAM DEATHMATCH"
+                  subtitle="Blue vs Red with bots"
+                  active={aiMode === "tdm"}
+                  onClick={() => setAiMode("tdm")}
+                />
+                <SelectCard
+                  title="FREE FOR ALL"
+                  subtitle="Every fighter for themselves"
+                  active={aiMode === "ffa"}
+                  onClick={() => setAiMode("ffa")}
+                />
+              </div>
+            </section>
+
+            <section className="space-y-3">
+              <p className="text-xs font-semibold tracking-widest text-muted-foreground">DIFFICULTY</p>
+              <div className="grid gap-4 sm:grid-cols-3">
+                <SelectCard
+                  title="EASY"
+                  subtitle="Slower, forgiving bots"
+                  active={aiDifficulty === "easy"}
+                  onClick={() => setAiDifficulty("easy")}
+                />
+                <SelectCard
+                  title="MEDIUM"
+                  subtitle="Balanced accuracy and pace"
+                  active={aiDifficulty === "medium"}
+                  onClick={() => setAiDifficulty("medium")}
+                />
+                <SelectCard
+                  title="HARD"
+                  subtitle="Fast, sharp, aggressive"
+                  active={aiDifficulty === "hard"}
+                  onClick={() => setAiDifficulty("hard")}
+                />
+              </div>
+            </section>
+
+            <div className="flex gap-3">
+              <button className="btn-primary flex-1" onClick={doStartAiMatch}>
+                START MATCH
+              </button>
+              <button className="btn-ghost" onClick={() => setScreen("menu")}>
+                BACK
+              </button>
             </div>
           </div>
         </div>
@@ -705,6 +778,7 @@ function TeamPanel({ title, players, tone }: { title: string; players: PlayerMet
           <li key={p.id} className="flex items-center justify-between rounded bg-muted px-2 py-1">
             <span className="text-foreground">
               {p.name} {p.isHost && <span className="text-xs text-primary">HOST</span>}
+              {p.isBot && <span className="text-xs text-muted-foreground"> BOT</span>}
               {!p.connected && <span className="text-xs text-destructive"> DISCONNECTED</span>}
             </span>
             <span className="text-xs text-muted-foreground">{p.ready ? "READY" : ""}</span>
@@ -713,6 +787,30 @@ function TeamPanel({ title, players, tone }: { title: string; players: PlayerMet
         {players.length === 0 && <li className="px-2 py-1 text-muted-foreground">Empty</li>}
       </ul>
     </section>
+  );
+}
+
+function SelectCard({
+  title,
+  subtitle,
+  active,
+  onClick,
+}: {
+  title: string;
+  subtitle: string;
+  active: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      onClick={onClick}
+      className={`panel text-left transition-all ${
+        active ? "border-primary ring-2 ring-primary" : "border-border opacity-80 hover:opacity-100"
+      }`}
+    >
+      <p className="font-display text-lg tracking-widest text-foreground">{title}</p>
+      <p className="mt-1 text-xs text-muted-foreground">{subtitle}</p>
+    </button>
   );
 }
 
