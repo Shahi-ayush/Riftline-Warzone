@@ -498,7 +498,13 @@ export function GameUI() {
 
       {/* ---------- lobby ---------- */}
       {screen === "lobby" && room && (
-        <div className="absolute inset-0 z-20 overflow-y-auto">
+        <div
+          className="absolute inset-0 z-20 overflow-y-auto bg-background bg-cover bg-center bg-no-repeat"
+          style={{
+            backgroundImage:
+              "linear-gradient(90deg, rgba(8, 10, 14, 0.86) 0%, rgba(8, 10, 14, 0.58) 48%, rgba(8, 10, 14, 0.76) 100%), url('/assets/Background.png')",
+          }}
+        >
           <div className="mx-auto flex min-h-full w-full max-w-4xl flex-col justify-center gap-6 px-6 py-12">
             <div className="panel flex flex-wrap items-center justify-between gap-4">
               <div>

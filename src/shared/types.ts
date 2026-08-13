@@ -52,6 +52,7 @@ export const FLAG_CROUCH = 2;
 export const FLAG_SPRINT = 4;
 export const FLAG_ADS = 8;
 export const FLAG_AIR = 16;
+export const FLAG_INVINCIBLE = 32; // spawn invincibility active
 
 export interface RoomSettings {
   mode: GameMode;

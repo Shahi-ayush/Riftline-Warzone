@@ -3,6 +3,8 @@ import {
   DEFAULT_KILL_LIMIT,
   DEFAULT_MATCH_MS,
   FIRE_RATE_TOLERANCE_MS,
+  HEALTH_REGEN_DELAY_MS,
+  HEALTH_REGEN_PER_SEC,
   MAX_CMDS_PER_PACKET,
   MAX_CMD_DT_MS,
   MAX_HEALTH,
@@ -10,6 +12,7 @@ import {
   MAX_PLAYERS,
   MAX_TEAM_SIZE,
   RESPAWN_MS,
+  SPAWN_INVINCIBILITY_MS,
   TICK_MS,
   TICK_RATE,
 } from "@/shared/constants";
@@ -37,6 +40,7 @@ import {
   FLAG_AIR,
   FLAG_CROUCH,
   FLAG_DEAD,
+  FLAG_INVINCIBLE,
   FLAG_SPRINT,
   KEY_ADS,
   KEY_CROUCH,
@@ -101,7 +105,9 @@ export class ServerPlayer {
   lastShotAt = 0;
   shotStrikes = 0;
   lastDamagedBy: string | null = null;
+  lastDamageAt = 0; // timestamp of last damage taken (for health regen delay)
   lastDeathAt = 0;
+  invincibleUntil = 0; // timestamp (ms) until spawn invincibility expires
 
   constructor(id: string, name: string, sessionToken: string, transport: Transport) {
     this.id = id;
@@ -287,15 +293,23 @@ export class GameRoom {
     this.settings.botDifficulty = difficulty;
 
     if (this.settings.mode === "tdm") {
+      // In VS AI TDM: human players are always on Team A (blue).
+      // Force all existing (human) players onto Team A.
+      for (const p of this.players.values()) {
+        if (!p.isBot) p.team = "A";
+      }
+
       const counts = { A: 0, B: 0 };
       for (const p of this.players.values()) {
         if (p.team === "A") counts.A++;
         else if (p.team === "B") counts.B++;
       }
 
+      // Fill remaining Team A slots with bots, then fill all of Team B with bots.
       while (counts.A < MAX_TEAM_SIZE || counts.B < MAX_TEAM_SIZE) {
+        // First fill Team A up to max, then fill Team B.
         const team: TeamId =
-          counts.A < MAX_TEAM_SIZE && counts.A <= counts.B
+          counts.A < MAX_TEAM_SIZE
             ? "A"
             : counts.B < MAX_TEAM_SIZE
               ? "B"
@@ -476,6 +490,8 @@ export class GameRoom {
     p.switchingUntil = 0;
     p.keys = 0;
     p.pending = [];
+    // grant 3-second spawn invincibility
+    p.invincibleUntil = Date.now() + SPAWN_INVINCIBILITY_MS;
     p.send({ t: "respawned", pos: adj, yaw, health: MAX_HEALTH, weapon: p.weapon });
   }
 
@@ -697,8 +713,11 @@ export class GameRoom {
     dir: [number, number, number],
   ) {
     if (!victim.alive) return;
+    // spawn invincibility — ignore all incoming damage
+    if (victim.invincibleUntil > Date.now()) return;
     victim.health = Math.max(0, victim.health - damage);
     victim.lastDamagedBy = attacker.id;
+    victim.lastDamageAt = Date.now(); // reset regen timer
     victim.send({
       t: "damaged",
       amount: damage,
@@ -845,6 +864,12 @@ export class GameRoom {
         stepPlayer(p.phys, c.k, c.yaw, c.dt, WEAPONS[p.weapon].moveSpeedMultiplier);
       }
       if (p.phys.y < -10) this.spawnPlayer(p);
+
+      // Health regeneration: heal slowly after 3 seconds without taking damage
+      if (p.health < MAX_HEALTH && p.health > 0 && p.lastDamageAt > 0 && (now - p.lastDamageAt) >= HEALTH_REGEN_DELAY_MS) {
+        p.health = Math.min(MAX_HEALTH, p.health + HEALTH_REGEN_PER_SEC / TICK_RATE);
+      }
+
       this.sendSelf(p);
     }
 
@@ -856,6 +881,7 @@ export class GameRoom {
       if ((p.keys & KEY_SPRINT) !== 0 && (p.keys & KEY_FWD) !== 0) f |= FLAG_SPRINT;
       if ((p.keys & KEY_ADS) !== 0) f |= FLAG_ADS;
       if (!p.phys.onGround) f |= FLAG_AIR;
+      if (p.invincibleUntil > now) f |= FLAG_INVINCIBLE;
       if ((p.keys & KEY_CROUCH) !== 0) f |= FLAG_CROUCH;
       snapshot.push({
         i: p.id,

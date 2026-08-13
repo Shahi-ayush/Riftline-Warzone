@@ -24,7 +24,10 @@ export const STEP_HEIGHT = 0.5;
 export const MAX_PITCH = Math.PI / 2 - 0.02;
 
 export const MAX_HEALTH = 100;
-export const RESPAWN_MS = 5000;
+export const RESPAWN_MS = 3000;
+export const SPAWN_INVINCIBILITY_MS = 3000; // 3-second post-spawn invincibility
+export const HEALTH_REGEN_DELAY_MS = 3000;  // wait 3s after last damage before regen starts
+export const HEALTH_REGEN_PER_SEC = 15;     // HP restored per second during regen
 export const COUNTDOWN_MS = 4000;
 export const DEFAULT_MATCH_MS = 10 * 60 * 1000;
 export const DEFAULT_KILL_LIMIT = 50;

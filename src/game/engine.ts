@@ -18,6 +18,7 @@ import {
 import {
   FLAG_CROUCH,
   FLAG_DEAD,
+  FLAG_INVINCIBLE,
   KEY_ADS,
   KEY_BACK,
   KEY_CROUCH,
@@ -58,6 +59,7 @@ interface RemotePlayer {
   team: TeamId;
   height: number;
   bobPhase: number;
+  invincible: boolean;
 }
 
 export interface EngineCallbacks {
@@ -484,7 +486,7 @@ export class GameEngine {
         net.send({ t: "choose_loadout", weapon: w });
         try {
           patchHud({ chosenWeaponPreview: w }, true);
-        } catch (err) {}
+        } catch (err) { }
       }
     }
   };
@@ -511,7 +513,8 @@ export class GameEngine {
       this.mouseDown = true;
       this.tryFire();
     }
-    if (e.button === 2) this.adsHeld = true;
+    // Disable ADS (right-click) while dead — eliminated screen is showing
+    if (e.button === 2 && this.alive) this.adsHeld = true;
   };
 
   private onMouseUp = (e: MouseEvent) => {
@@ -571,7 +574,7 @@ export class GameEngine {
     window.addEventListener("wheel", this.onWheel, { passive: true });
     window.addEventListener("resize", this.onResize);
     document.addEventListener("pointerlockchange", this.onPointerLockChange);
-    this.renderer.domElement.addEventListener("contextmenu", this.onContext);
+    document.addEventListener("contextmenu", this.onContext);
   }
 
   isLocked() {
@@ -825,6 +828,7 @@ export class GameEngine {
       case "died": {
         this.alive = false;
         this.mouseDown = false;
+        this.adsHeld = false; // drop ADS immediately
         // release pointer lock so the player can use the mouse to interact
         // with the respawn/loadout UI, and ensure the system cursor is visible
         this.exitPointerLock();
@@ -938,6 +942,7 @@ export class GameEngine {
       }
       const dead = (p.f & FLAG_DEAD) !== 0;
       rp.dead = dead;
+      rp.invincible = (p.f & FLAG_INVINCIBLE) !== 0;
       rp.group.visible = !dead;
       rp.height = (p.f & FLAG_CROUCH) !== 0 ? PLAYER_CROUCH_HEIGHT : PLAYER_HEIGHT;
       if (rp.weapon !== p.w) {
@@ -981,6 +986,7 @@ export class GameEngine {
       team: null,
       height: PLAYER_HEIGHT,
       bobPhase: 0,
+      invincible: false,
     };
     this.remotes.set(id, rp);
     return rp;
@@ -995,15 +1001,14 @@ export class GameEngine {
       if (this.mode === "ffa") {
         color = colorForId(meta.id);
       } else {
+        // TDM: teammate = always blue, enemy = always red
         const isTeammate = this.team !== null && meta.team === this.team;
         color =
           meta.team === null
             ? ENEMY_COLOR
             : isTeammate
-              ? this.team === "A"
-                ? TEAM_A_COLOR
-                : TEAM_B_COLOR
-              : ENEMY_COLOR;
+              ? TEAM_A_COLOR   // teammates always blue
+              : TEAM_B_COLOR;  // enemies always red
       }
       const mat = rp.parts.torso.material as THREE.MeshStandardMaterial;
       mat.color.setHex(color);
@@ -1172,7 +1177,7 @@ export class GameEngine {
       const t = THREE.MathUtils.clamp((renderTime - a.ts) / span, 0, 1);
       rp.group.position.lerpVectors(a.pos, b.pos, t);
       const yaw = a.yaw + shortestAngle(a.yaw, b.yaw) * t;
-      rp.group.rotation.y = yaw + Math.PI;
+      rp.group.rotation.y = yaw;
       const crouch = b.crouch;
       rp.group.scale.y = THREE.MathUtils.damp(rp.group.scale.y, crouch ? 0.68 : 1, 12, 0.016);
       rp.parts.head.rotation.x = THREE.MathUtils.clamp(-b.pitch, -0.7, 0.7);
@@ -1183,6 +1188,31 @@ export class GameEngine {
       rp.parts.legL.rotation.x = swing;
       rp.parts.legR.rotation.x = -swing;
       if (rp.nameplate) rp.nameplate.visible = !rp.dead;
+
+      // Spawn invincibility: pulse entire model opacity so it flickers ghost-like
+      if (rp.invincible) {
+        const pulse = 0.3 + Math.abs(Math.sin(now * 0.006)) * 0.7;
+        rp.group.traverse((child) => {
+          if (child instanceof THREE.Mesh) {
+            const mat = child.material as THREE.MeshStandardMaterial | THREE.MeshBasicMaterial;
+            if (mat) {
+              mat.transparent = true;
+              mat.opacity = pulse;
+            }
+          }
+        });
+      } else {
+        // Restore full opacity once invincibility ends
+        rp.group.traverse((child) => {
+          if (child instanceof THREE.Mesh) {
+            const mat = child.material as THREE.MeshStandardMaterial | THREE.MeshBasicMaterial;
+            if (mat && mat.opacity < 0.99) {
+              mat.transparent = false;
+              mat.opacity = 1;
+            }
+          }
+        });
+      }
     }
     void now;
   }
@@ -1323,7 +1353,7 @@ export class GameEngine {
     window.removeEventListener("wheel", this.onWheel);
     window.removeEventListener("resize", this.onResize);
     document.removeEventListener("pointerlockchange", this.onPointerLockChange);
-    this.renderer.domElement.removeEventListener("contextmenu", this.onContext);
+    document.removeEventListener("contextmenu", this.onContext);
     this.exitPointerLock();
     if (this.cursorGuardTimer !== null) {
       window.clearInterval(this.cursorGuardTimer);
